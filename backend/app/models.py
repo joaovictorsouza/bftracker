@@ -16,6 +16,7 @@ from sqlalchemy import (
     TypeDecorator,
     UniqueConstraint,
 )
+from sqlalchemy import true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -58,6 +59,10 @@ class User(Base):
     prefs: Mapped[dict] = mapped_column(JSON, default=dict)
     token_version: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # contas de amigos: o dono pode suspender e limitar o uso (None = padrão do servidor)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    max_watches: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    min_interval_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class Watch(Base):
@@ -292,6 +297,8 @@ class SourceStatus(Base):
     last_items: Mapped[int] = mapped_column(Integer, default=0)
     message: Mapped[str] = mapped_column(Text, default="")
     baseline_done: Mapped[bool] = mapped_column(Boolean, default=False)
+    # onde coletar: "" (padrão da fonte) | server | auto (servidor, e coletor se bloquear) | agent
+    route: Mapped[str] = mapped_column(String(8), default="", server_default="")
 
 
 class AppSetting(Base):
@@ -325,8 +332,44 @@ class ApiToken(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(80), default="Extensão do navegador")
     prefix: Mapped[str] = mapped_column(String(16))
+    scope: Mapped[str] = mapped_column(String(16), default="extension", server_default="extension")
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
     user: Mapped[User] = relationship()
+
+
+class Invite(Base):
+    """Convite de uso único para um amigo criar a própria conta."""
+
+    __tablename__ = "invites"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    note: Mapped[str] = mapped_column(String(80), default="")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    used_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class AgentTask(Base):
+    """Coleta pedida pelo servidor e executada pelo coletor doméstico (IP residencial)."""
+
+    __tablename__ = "agent_tasks"
+    __table_args__ = (Index("ix_agent_task_key", "key", "created_at"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(300))  # fonte + parâmetros: une pedidos iguais
+    kind: Mapped[str] = mapped_column(String(8))  # store | feed
+    source: Mapped[str] = mapped_column(String(80))
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(8), default="pending", index=True)
+    result: Mapped[dict] = mapped_column(JSON, default=dict)
+    error: Mapped[str] = mapped_column(Text, default="")
+    blocked: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    claimed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    done_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)

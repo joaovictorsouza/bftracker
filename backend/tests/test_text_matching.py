@@ -151,3 +151,12 @@ def test_stores():
     assert stores.find_in_text("Oferta no Mercado Livre hoje").key == "mercadolivre"
     assert stores.trust_of("casasbahia")["level"] == "atencao"
     assert stores.trust_of("loja-qualquer")["level"] == "desconhecida"
+
+
+def test_ps5_game_bundle_is_not_the_console():
+    from app.core.matching import Criteria, matches
+
+    criteria = Criteria("ps5")
+    assert not matches("Bundle Marvel's Spider-Man 2 + Miles Morales - PlayStation 5", criteria)
+    assert matches("Bundle PlayStation 5 Slim Digital 825GB + 2 jogos", criteria)
+    assert matches("Pacote ASTRO BOT e Gran Turismo 7 - PlayStation 5 Slim 1TB", criteria)

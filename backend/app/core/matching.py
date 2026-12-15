@@ -105,7 +105,11 @@ def _is_game_for_console(words: list[str], text: str, wanted: set[str]) -> bool:
         return False
     at = words.index(name)
     if words[0] in {"bundle", "pack", "pacote", "combo"}:
-        return False
+        # "Bundle Spider-Man 2 + Miles Morales - PlayStation 5" é um jogo; o pacote de console
+        # sempre diz o que vem na caixa (modelo, armazenamento ou disco)
+        return not re.search(
+            r"\b(slim|pro|digital|825gb|1tb|2tb|leitor|disco|disk|disc|dualsense|controle)\b", text
+        )
     if at + 1 < len(words) and re.fullmatch(r"slim|825gb|1tb|2tb", words[at + 1]):
         return False  # "... PlayStation 5 Slim": o título descreve o console
     return not set(words[:at]) <= _CONSOLE_PREFIX

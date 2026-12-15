@@ -59,6 +59,9 @@ def init_db(retries: int = 30) -> None:
             with engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
             Base.metadata.create_all(engine)
+            from .migrate import add_missing_columns
+
+            add_missing_columns(engine)
             return
         except (OperationalError, ProgrammingError, IntegrityError):
             if attempt == retries - 1:

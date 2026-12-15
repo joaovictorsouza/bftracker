@@ -27,7 +27,7 @@ from ..sources.base import (
     StoreSource,
 )
 from ..sources.generic import fetch_product
-from . import matching
+from . import matching, remote
 from .analysis import dedupe
 from .sourcestate import get_status, is_waiting, mark_failure, mark_ok
 from .stores import trust_of
@@ -103,8 +103,15 @@ async def collect(
         is_relevant=lambda title: matching.matches(title, criteria),
     )
     runnable = []
+    routes: dict[str, str] = {}
+    cache_key = (
+        matching.normalize(watch.query), watch.include_used, watch.used_state,
+        matching.normalize(watch.used_region), watch.min_price, watch.max_price,
+        tuple(sorted(criteria.include_terms)), tuple(sorted(criteria.exclude_terms)),
+    )
     for source in selected_sources(db, watch, sources):
         status = get_status(db, source.key, source.name, "store")
+        routes[source.key] = remote.effective_route(status.route, source)
         if is_waiting(status):
             result.report[source.key] = {
                 "state": status.state, "name": source.name,
@@ -116,7 +123,11 @@ async def collect(
 
     async def run(source: StoreSource):
         try:
-            return source, await asyncio.wait_for(source.search(fetcher, params), 120), None
+            return source, await asyncio.wait_for(
+                remote.search_routed(source, fetcher, params, routes[source.key], cache_key,
+                    watch.id),
+                150,
+            ), None
         except Exception as exc:  # noqa: BLE001 - uma fonte nunca derruba as outras
             if not isinstance(exc, (SourceError, TimeoutError)):
                 log.exception("Erro na fonte %s", source.key)

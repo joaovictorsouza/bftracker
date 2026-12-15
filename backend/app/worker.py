@@ -12,6 +12,7 @@ from sqlalchemy import or_, select
 from .config import get_settings
 from .core.engine import run_watch
 from .core.radar import cleanup, ingest_coupons, ingest_deals
+from .core.remote import effective_route, fetch_feed_routed
 from .core.sourcestate import get_status, is_waiting, mark_failure, mark_ok
 from .db import init_db, session_scope
 from .models import Heartbeat, RunRequest, Watch, utcnow
@@ -55,8 +56,14 @@ class Worker:
         try:
             async with self.feed_slots:
                 error = None
+                with session_scope() as db:
+                    route = effective_route(
+                        get_status(db, source.key, source.name, "feed").route, source
+                    )
                 try:
-                    deals, coupons = await asyncio.wait_for(source.fetch(self.fetcher), 90)
+                    deals, coupons = await asyncio.wait_for(
+                        fetch_feed_routed(source, self.fetcher, route), 150
+                    )
                 except Exception as exc:  # noqa: BLE001
                     error = exc
                 with session_scope() as db:

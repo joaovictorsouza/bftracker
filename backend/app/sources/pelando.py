@@ -58,6 +58,7 @@ class PelandoDeals(FeedSource):
     """Ofertas publicadas na comunidade do Pelando."""
 
     interval_seconds = 105
+    default_route = "agent"
 
     def __init__(self, key: str, name: str, path: str):
         self.key = f"pelando:{key}"
@@ -123,6 +124,7 @@ class PelandoCoupons(FeedSource):
     """Cupons ativos e resgates relâmpago por loja publicados no Pelando (schema.org/Offer)."""
 
     interval_seconds = 180
+    default_route = "agent"
 
     def __init__(self, store_key: str, name: str, path: str):
         self.store_key = store_key

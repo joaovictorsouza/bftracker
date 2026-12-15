@@ -11,6 +11,7 @@ import asyncio
 import ipaddress
 import socket
 import time
+import urllib.robotparser
 from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import urljoin, urlparse
@@ -166,6 +167,9 @@ class Fetcher:
         )
         self._locks: dict[str, asyncio.Lock] = {}
         self._last: dict[str, float] = {}
+        self._robots: dict[str, tuple[float, urllib.robotparser.RobotFileParser | None]] = {}
+        # páginas já baixadas: o servidor responde 304 quando nada mudou (ETag/Last-Modified)
+        self._pages: dict[str, tuple[str, str, str]] = {}
 
     async def close(self) -> None:
         await self.client.aclose()
@@ -230,8 +234,46 @@ class Fetcher:
         if status >= 400:
             raise SourceError(f"{host} respondeu HTTP {status}")
 
-    async def get_text(self, url: str, **kwargs) -> str:
-        response = await self.request("GET", url, **kwargs)
+    async def allowed(self, url: str, *, guard: bool = False) -> bool:
+        """Consulta o robots.txt do site (guardado por 24 h). Sem robots.txt, tudo é permitido."""
+        parsed = urlparse(url)
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        cached = self._robots.get(origin)
+        if cached is None or cached[0] < time.monotonic() - 86_400:
+            parser: urllib.robotparser.RobotFileParser | None = None
+            try:
+                response = await self.request("GET", f"{origin}/robots.txt", guard=guard)
+                parser = urllib.robotparser.RobotFileParser()
+                parser.parse(response.text.splitlines())
+            except SourceError:
+                parser = None  # robots.txt ausente ou ilegível: sem restrições declaradas
+            cached = (time.monotonic(), parser)
+            self._robots[origin] = cached
+        parser = cached[1]
+        return True if parser is None else parser.can_fetch("BFTracker", url)
+
+    async def get_text(self, url: str, *, robots: bool = False, **kwargs) -> str:
+        """`robots=True` respeita o robots.txt e usa requisição condicional (ETag)."""
+        if not robots:
+            return (await self.request("GET", url, **kwargs)).text
+        if not await self.allowed(url, guard=kwargs.get("guard", False)):
+            raise SourceError(f"{urlparse(url).hostname}: o robots.txt não permite esta página")
+        headers = dict(kwargs.pop("headers", None) or {})
+        known = self._pages.get(url)
+        if known:
+            if known[0]:
+                headers["If-None-Match"] = known[0]
+            if known[1]:
+                headers["If-Modified-Since"] = known[1]
+        response = await self.request("GET", url, headers=headers, **kwargs)
+        if response.status_code == 304 and known:
+            return known[2]
+        etag = response.headers.get("etag", "")
+        modified = response.headers.get("last-modified", "")
+        if etag or modified:
+            if len(self._pages) > 300:
+                self._pages.pop(next(iter(self._pages)))
+            self._pages[url] = (etag, modified, response.text)
         return response.text
 
     async def get_json(self, url: str, **kwargs):
@@ -249,6 +291,9 @@ class StoreSource:
     name: str = ""
     covers: str = ""
     used_only: bool = False
+    # onde coletar por padrão: "auto" tenta o servidor e, se o site bloquear, o coletor
+    # doméstico; "agent" vai direto ao coletor (lojas que recusam IP de datacenter)
+    default_route: str = "auto"
 
     async def search(self, fetcher: Fetcher, params: SearchParams) -> list[FoundOffer]:
         raise NotImplementedError
@@ -260,6 +305,7 @@ class FeedSource:
     key: str = ""
     name: str = ""
     interval_seconds: int = 300
+    default_route: str = "auto"
 
     async def fetch(self, fetcher: Fetcher) -> tuple[list[FoundDeal], list[FoundCoupon]]:
         raise NotImplementedError

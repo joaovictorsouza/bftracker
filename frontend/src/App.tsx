@@ -8,6 +8,7 @@ import type { User } from "./lib/types";
 import { Coupons } from "./pages/Coupons";
 import { Dashboard } from "./pages/Dashboard";
 import { Import } from "./pages/Import";
+import { Invite } from "./pages/Invite";
 import { Interests } from "./pages/Interests";
 import { Notifications } from "./pages/Notifications";
 import { Radar } from "./pages/Radar";
@@ -105,6 +106,13 @@ export function App() {
     setUser(null);
   };
 
+  if (!user && window.location.pathname.startsWith("/convite/")) {
+    return (
+      <Routes>
+        <Route path="convite/:token" element={<Invite onJoin={setUser} />} />
+      </Routes>
+    );
+  }
   if (checking) return <Loading />;
   if (!user && offline) {
     return (

@@ -43,7 +43,9 @@ def check_credentials(db: Session, username: str, password: str) -> User | None:
     if user is None:
         verify_password(password, _DUMMY_HASH)  # mesmo tempo de resposta
         return None
-    return user if verify_password(password, user.password_hash) else None
+    if not verify_password(password, user.password_hash):
+        return None
+    return user if user.active else None
 
 
 class LoginLimiter:
@@ -136,8 +138,10 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
         row = db.scalar(
             select(ApiToken).where(ApiToken.token_hash == hash_api_token(raw_token))
         )
-        if row is None or row.user is None:
+        if row is None or row.user is None or not row.user.active:
             raise HTTPException(401, "Chave de acesso inválida ou revogada")
+        if row.scope != "extension":
+            raise HTTPException(403, "Esta chave não serve para o aplicativo")
         now = utcnow()
         if row.last_used_at is None or (now - row.last_used_at) > timedelta(seconds=60):
             row.last_used_at = now
@@ -152,7 +156,7 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
         user = db.get(User, int(data["sub"]))
     except (jwt.PyJWTError, KeyError, ValueError):
         raise HTTPException(401, "Sessão expirada") from None
-    if user is None or data.get("ver") != user.token_version:
+    if user is None or data.get("ver") != user.token_version or not user.active:
         raise HTTPException(401, "Sessão expirada")
     return user
 

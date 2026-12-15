@@ -20,6 +20,7 @@ class Olx(StoreSource):
     name = "OLX"
     covers = "OLX (usados na sua região)"
     used_only = True
+    default_route = "agent"
     pages = 2
 
     def urls(self, params: SearchParams) -> list[str]:

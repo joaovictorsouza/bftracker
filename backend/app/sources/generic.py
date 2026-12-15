@@ -8,7 +8,7 @@ from selectolax.parser import HTMLParser
 from ..core import stores
 from ..core.text import parse_brl, short_hash
 from .base import Fetcher, FoundOffer, SourceError
-from .htmlutil import json_ld
+from .htmlutil import json_ld, microdata_products
 
 
 def _types(node: dict) -> set[str]:
@@ -76,6 +76,11 @@ def parse_product_page(page: str, url: str) -> FoundOffer:
         break
 
     if price is None:
+        micro = microdata_products(page, url)
+        if micro:
+            price, title = micro[0]["price"], micro[0]["name"]
+            image = micro[0]["image"] or image
+    if price is None:
         price = parse_brl(meta("product:price:amount", "og:price:amount", "price"))
     if price is None and "amazon." in url:
         node = tree.css_first("#corePrice_feature_div span.a-offscreen") or tree.css_first(
@@ -114,5 +119,5 @@ def parse_product_page(page: str, url: str) -> FoundOffer:
 
 
 async def fetch_product(fetcher: Fetcher, url: str) -> FoundOffer:
-    page = await fetcher.get_text(url, guard=True)
+    page = await fetcher.get_text(url, guard=True, robots=True)
     return parse_product_page(page, url)

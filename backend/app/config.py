@@ -78,6 +78,9 @@ class Settings(BaseSettings):
 
     default_interval_minutes: int = 15
     min_interval_minutes: int = 5
+    # limites padrão das contas de amigos (o dono pode ajustar por pessoa)
+    friend_max_watches: int = 20
+    friend_min_interval_minutes: int = 15
     worker_concurrency: int = 3
     host_min_delay_seconds: float = 2.5
     web_dist: Path = Path(__file__).resolve().parent.parent / "static"

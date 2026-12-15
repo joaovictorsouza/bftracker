@@ -253,6 +253,8 @@ export interface SourceRow {
   kind: "store" | "feed";
   covers: string;
   interval_seconds: number;
+  route: string;
+  default_route: string;
   enabled: boolean;
   state: SourceReport["state"];
   message: string;

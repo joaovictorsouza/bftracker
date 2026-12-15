@@ -199,8 +199,9 @@ def test_sources_admin(client):
     login(client)
     listing = client.get("/api/admin/sources").json()
     keys = {s["key"] for s in listing["sources"]}
-    assert {"zoom", "amazon", "kabum", "olx", "mercadolivre", "tg:pelandobr",
+    assert {"zoom", "amazon", "kabum", "olx", "page:magalu", "tg:pelandobr",
             "rss:tudocelular", "promobit:mercadolivre"} <= keys
+    assert not keys & {"mercadolivre", "websearch", "x:watches", "imap:alerts"}  # exigem chave
     assert client.put("/api/admin/sources/vtex:samsung/enabled",
                       json={"enabled": False}).status_code == 200
     assert client.post("/api/admin/sources/tg:pelandobr/run").status_code == 200
