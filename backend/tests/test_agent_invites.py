@@ -360,3 +360,26 @@ def test_store_readers_for_pichau_terabyte_fastshop():
     fast = stores["fastshop"].parse(FASTSHOP, params, "https://site.fastshop.com.br/s?q=x")
     assert fast[0].price == 419.0 and fast[0].original_price == 624.41
     assert fast[0].url == "https://site.fastshop.com.br/cafeteira_prd/p"
+
+
+def test_browser_pause_only_lifts_when_window_still_on_that_store():
+    from app.browser import BrowserFetcher
+
+    class Page:
+        def __init__(self, url, html):
+            self.url, self._html = url, html
+
+        async def content(self):
+            return self._html
+
+    async def main():
+        browser = BrowserFetcher(min_delay=0)
+        browser._page = Page("https://outra.loja/x", "<html>ok</html>")
+        assert not await browser._resolved("loja.test")  # janela noutra loja: segue pausada
+        browser._page = Page("https://loja.test/busca", "<html>ok</html>")
+        assert await browser._resolved("loja.test")
+        browser._page = Page("https://loja.test/busca", "<title>Just a moment</title>")
+        assert not await browser._resolved("loja.test")
+        await browser.client.aclose()
+
+    asyncio.run(main())
