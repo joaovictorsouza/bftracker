@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import text
 
-from .api import admin, auth, notifications, radar, watches
+from .api import admin, agent, auth, invites, notifications, radar, watches
 from .config import get_settings
 from .db import init_db, session_scope
 from .models import Heartbeat, utcnow
@@ -47,7 +47,9 @@ def create_app() -> FastAPI:
             # cabeçalho que só o próprio app consegue enviar (proteção contra CSRF)
             if request.headers.get("x-requested-with") != "bftracker":
                 return JSONResponse({"detail": "Requisição não permitida"}, status_code=403)
-            if int(request.headers.get("content-length") or 0) > 100_000:
+            # o coletor doméstico devolve listas de ofertas, maiores que um formulário
+            limit = 4_000_000 if request.url.path.startswith("/api/agent/") else 100_000
+            if int(request.headers.get("content-length") or 0) > limit:
                 return JSONResponse({"detail": "Requisição grande demais"}, status_code=413)
         response = await call_next(request)
         response.headers.setdefault("Content-Security-Policy", CSP)
@@ -62,7 +64,7 @@ def create_app() -> FastAPI:
             response.headers.setdefault("CDN-Cache-Control", "no-store")
         return response
 
-    for module in (auth, watches, radar, notifications, admin):
+    for module in (auth, watches, radar, notifications, admin, agent, invites):
         app.include_router(module.router)
 
     @app.get("/api/health")

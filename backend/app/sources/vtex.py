@@ -34,6 +34,7 @@ class Vtex(StoreSource):
         self.covers = name
         self.guard = guard
         self.used_only = condition != "new"
+        self.default_route = "agent" if key in {"casaevideo"} else "auto"
 
     async def search(self, fetcher: Fetcher, params: SearchParams) -> list[FoundOffer]:
         url = (

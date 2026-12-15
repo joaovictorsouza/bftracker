@@ -12,6 +12,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..config import get_settings
 from ..core import analysis, importer
 from ..core.appsettings import get_value
 from ..core.engine import reset_offers
@@ -26,6 +27,26 @@ from ..sources.x_twitter import build_x_live_url
 router = APIRouter(prefix="/api", tags=["monitorados"])
 
 MAX_WATCHES = 100
+
+
+def max_watches_of(user: User) -> int:
+    if user.max_watches:
+        return user.max_watches
+    return MAX_WATCHES if user.is_admin else get_settings().friend_max_watches
+
+
+def min_interval_of(user: User) -> int:
+    if user.min_interval_minutes:
+        return user.min_interval_minutes
+    return get_settings().min_interval_minutes if user.is_admin else (
+        get_settings().friend_min_interval_minutes
+    )
+
+
+def clamp_interval(user: User, values: dict) -> dict:
+    """Amigos não podem monitorar mais rápido que o intervalo mínimo da conta."""
+    values["interval_minutes"] = max(values["interval_minutes"], min_interval_of(user))
+    return values
 _CRITERIA = ("kind", "query", "url", "include_terms", "exclude_terms", "min_price", "max_price")
 _FIELDS = (
     "name", "kind", "query", "url", "include_terms", "exclude_terms", "min_price", "max_price",
@@ -114,10 +135,11 @@ def create_watch(
     data: WatchIn, user: User = Depends(current_user), db: Session = Depends(get_db)
 ):
     count = len(db.scalars(select(Watch.id).where(Watch.user_id == user.id)).all())
-    if count >= MAX_WATCHES:
-        raise HTTPException(400, f"Limite de {MAX_WATCHES} monitorados")
+    limit = max_watches_of(user)
+    if count >= limit:
+        raise HTTPException(400, f"Limite de {limit} monitorados nesta conta")
     _validate_url(data)
-    watch = Watch(user_id=user.id, **data.model_dump())
+    watch = Watch(user_id=user.id, **clamp_interval(user, data.model_dump()))
     db.add(watch)
     db.flush()
     backfill_watch_from_deals(db, watch)
@@ -135,7 +157,7 @@ def update_watch(
 ):
     watch = owned(db, user, watch_id)
     _validate_url(data)
-    values = data.model_dump()
+    values = clamp_interval(user, data.model_dump())
     changed = any(getattr(watch, name) != values[name] for name in _CRITERIA)
     for name, value in values.items():
         setattr(watch, name, value)
@@ -238,7 +260,7 @@ def _watch_links(watch: Watch) -> dict[str, str]:
 @router.get("/tokens")
 def list_tokens(user: User = Depends(current_user), db: Session = Depends(get_db)):
     rows = db.scalars(
-        select(ApiToken).where(ApiToken.user_id == user.id).order_by(ApiToken.id.desc())
+        select(ApiToken).where(ApiToken.user_id == user.id, ApiToken.scope == "extension").order_by(ApiToken.id.desc())
     ).all()
     return [
         {
@@ -257,7 +279,7 @@ def create_token(
     data: TokenCreateIn, user: User = Depends(current_user), db: Session = Depends(get_db)
 ):
     existing_count = len(
-        db.scalars(select(ApiToken.id).where(ApiToken.user_id == user.id)).all()
+        db.scalars(select(ApiToken.id).where(ApiToken.user_id == user.id, ApiToken.scope == "extension")).all()
     )
     if existing_count >= 10:
         raise HTTPException(400, "Limite de 10 chaves atingido; revogue uma antiga primeiro")

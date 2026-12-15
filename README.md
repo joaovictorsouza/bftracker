@@ -17,7 +17,10 @@ seu próprio VPS com Docker Compose. Avisa por **push**, **e-mail** e **WhatsApp
   relâmpago, cupom, Black Friday e possível bug de preço.
 - **Interesses:** receba avisos por categoria, loja, palavra-chave, preço máximo ou desconto.
 - Interface responsiva (tema claro/escuro), instalável no celular como aplicativo (PWA).
-- Acesso restrito por usuário e senha; vários usuários, com dados separados.
+- Acesso restrito por usuário e senha; vários usuários com dados separados. O dono convida
+  amigos por **link de uso único** e define limites por pessoa.
+- **Sem chaves e sem login em plataformas:** as lojas são lidas pelas páginas públicas, como os
+  robôs de buscadores fazem (JSON-LD e microdata do schema.org), respeitando o `robots.txt`.
 
 ## Subindo no Dokploy + Cloudflare (com Push Notification)
 
@@ -109,6 +112,43 @@ WhatsApp** e leia o QR Code.
 
 > WAHA e Evolution usam o WhatsApp de forma não oficial: há risco de o número ser bloqueado.
 > Prefira um número secundário, ou a API oficial da Meta.
+
+## Convidar amigos
+
+Em **Configurações → Usuários → Convidar um amigo** gere um link de uso único (vale 7 dias). O
+amigo abre o link, escolhe usuário e senha e já pode monitorar. Contas de amigos veem só os
+próprios monitorados e avisos; fontes, integrações e usuários ficam com o dono. Por padrão um
+amigo tem até 20 monitorados e intervalo mínimo de 15 minutos (`FRIEND_MAX_WATCHES`,
+`FRIEND_MIN_INTERVAL_MINUTES`); o dono ajusta por pessoa, suspende ou exclui a conta. Buscas iguais
+de pessoas diferentes são coletadas uma vez só.
+
+## Coletor doméstico (lojas que bloqueiam servidores)
+
+Magazine Luiza, Casas Bahia, OLX, Pelando, Pichau, Terabyte e a busca do Mercado Livre respondem
+403 a IPs de datacenter (VPS). O **coletor** é um programa pequeno que roda num computador com
+internet residencial e faz só a coleta: pergunta ao servidor o que buscar, abre as páginas
+públicas com o mesmo cuidado (intervalo por domínio, `robots.txt`, `User-Agent` honesto, nunca
+contorna CAPTCHA) e devolve o resultado. Ele só faz conexões de saída, não guarda senha de loja e
+não exige chave de plataforma nenhuma.
+
+1. **Configurações → Coletor → Gerar chave do coletor.**
+2. No computador de casa (Python 3.12):
+
+   ```bash
+   cd backend && pip install -r requirements.txt
+   AGENT_SERVER_URL=https://ofertas.seudominio.com AGENT_TOKEN=bft_... python -m app.agent
+   ```
+
+3. Em **Configurações → Fontes**, cada fonte tem a opção *Onde coletar*: `Servidor`, `Servidor, e
+   coletor se bloquear` (padrão da maioria) ou `Coletor doméstico` (padrão das lojas que bloqueiam
+   datacenter). Com o coletor offline, essas fontes aparecem como "aguardando coletor".
+
+A chave do coletor pertence ao dono; um coletor por instalação atende todos os usuários.
+
+### Integrações opcionais com chave (X, Serper/Brave, IMAP, API do Mercado Livre)
+
+Estas fontes **só aparecem quando a chave está salva** (Configurações → Integrações → Avançadas) e
+nada no BFTracker depende delas. O texto abaixo vale apenas para quem decidir usá-las.
 
 ### X (Twitter) — Monitoramento dos produtos cadastrados
 
@@ -242,8 +282,8 @@ docker compose exec app python -m app.cli reset-password admin
 ```
 
 Guarde o `SECRET_KEY`: se mudar, os segredos salvos pela interface precisam ser digitados de
-novo. A versão atual cria as tabelas automaticamente, mas não migra um banco existente se o
-esquema mudar numa versão futura.
+novo. As tabelas são criadas na subida e colunas novas são acrescentadas automaticamente a bancos
+existentes (`app/migrate.py`); remoções ou mudanças de tipo ainda exigiriam migração manual.
 
 ## Segurança
 

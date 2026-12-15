@@ -387,6 +387,14 @@ function Integrations() {
       <Section title="Endereço público" hint="Usado nos links dos e-mails, da extensão e do WhatsApp.">
         {input(["public_url", "URL do BFTracker", "https://ofertas.seudominio.com"])}
       </Section>
+      <details className="card p-4 md:p-5">
+        <summary className="cursor-pointer font-bold">
+          Integrações avançadas (opcionais: exigem chave de API ou login)
+        </summary>
+        <p className="mt-2 text-sm text-muted">
+          O BFTracker funciona sem nada disto. As fontes só aparecem na lista quando a chave correspondente está salva.
+        </p>
+        <div className="mt-4 space-y-4">
       <Section
         title="X (Twitter) — Monitoramento dos produtos cadastrados"
         hint="Busca ofertas e cupons no X automaticamente para cada produto em Monitorados (em lotes econômicos com since_id) e em perfis de promoção. Sem chave da API, você também pode usar uma ponte RSS ou a extensão do navegador."
@@ -481,6 +489,8 @@ function Integrations() {
           <Play className="size-4" /> Testar IMAP
         </button>
       </Section>
+        </div>
+      </details>
       <Section title="E-mail de envio (SMTP)" hint="Para o BFTracker enviar avisos por e-mail. Gmail exige uma senha de app.">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {SMTP.map(input)}
@@ -517,6 +527,9 @@ function Integrations() {
           </>
         )}
       </Section>
+      <details className="card p-4 md:p-5">
+        <summary className="cursor-pointer font-bold">Mercado Livre (API oficial, opcional)</summary>
+        <div className="mt-4">
       <Section
         title="Mercado Livre (API oficial — opcional, não obrigatória)"
         hint="Sem esta API, o BFTracker já acompanha o Mercado Livre via Gatry, Pelando, Promobit, Telegram, Busca Web, IMAP e Extensão do navegador."
@@ -527,12 +540,20 @@ function Integrations() {
         </div>
         <MercadoLivrePanel saved={Object.keys(draft).length === 0} />
       </Section>
+        </div>
+      </details>
       <button className="btn-primary" disabled={busy || Object.keys(draft).length === 0} onClick={() => void save()}>
         {busy && <Spinner className="size-4" />} Salvar configurações
       </button>
     </div>
   );
 }
+
+const ROUTE_LABEL: Record<string, string> = {
+  server: "servidor",
+  auto: "servidor, e coletor se bloquear",
+  agent: "coletor doméstico",
+};
 
 const STATE_COLOR = { ok: "bg-emerald-500", blocked: "bg-amber-500", error: "bg-rose-500", unconfigured: "bg-slate-400", unknown: "bg-slate-400" };
 
@@ -560,10 +581,21 @@ function Sources() {
                   onChange={(v) => void run(async () => { await api.put(`/admin/sources/${s.key}/enabled`, { enabled: v }); await reload(); })}
                   hint={
                     s.message ||
-                    (s.last_ok_at ? `ok ${ago(s.last_ok_at)} · ${s.last_items} itens` : s.covers || "aguardando primeira execução")
+                    (s.last_ok_at ? `ok ${ago(s.last_ok_at)} · ${s.last_items === 0 ? "0 itens (confira se a loja tem o produto)" : `${s.last_items} itens`}` : s.covers || "aguardando primeira execução")
                   }
                 />
               </div>
+              <select
+                className="field !min-h-9 !w-auto !py-1 text-xs"
+                aria-label={`Onde coletar ${s.name}`}
+                value={s.route}
+                onChange={(e) => void run(async () => { await api.put(`/admin/sources/${s.key}/route`, { route: e.target.value }); await reload(); })}
+              >
+                <option value="">Padrão ({ROUTE_LABEL[s.default_route]})</option>
+                <option value="server">Servidor</option>
+                <option value="auto">Servidor, e coletor se bloquear</option>
+                <option value="agent">Coletor doméstico</option>
+              </select>
               {kind === "feed" && (
                 <button className="btn-ghost !min-h-9 !px-2.5" aria-label={`Executar ${s.name} agora`} onClick={() => void run(() => api.post(`/admin/sources/${s.key}/run`), "Execução solicitada")}>
                   <Play className="size-3.5" />
@@ -633,59 +665,167 @@ function Sources() {
   );
 }
 
+interface UserRow extends User {
+  active: boolean;
+  watches: number;
+  max_watches: number;
+  min_interval_minutes: number;
+}
+
+interface InviteRow {
+  id: number;
+  note: string;
+  expires_at: string;
+  state: "open" | "used" | "expired";
+}
+
 function Users({ me }: { me: User }) {
-  const { data, error, reload } = useData<User[]>("/admin/users");
-  const [form, setForm] = useState({ username: "", password: "", is_admin: false });
+  const { data, error, reload } = useData<UserRow[]>("/admin/users");
+  const invites = useData<InviteRow[]>("/admin/invites");
+  const [note, setNote] = useState("");
+  const [link, setLink] = useState("");
   const { busy, run } = useAction();
   if (!data) return error ? <ErrorBox message={error} /> : <Loading />;
+  const limits = (u: UserRow, patch: Partial<UserRow>) =>
+    run(async () => {
+      const next = { active: u.active, max_watches: u.max_watches, min_interval_minutes: u.min_interval_minutes, ...patch };
+      await api.put(`/admin/users/${u.id}/limits`, next);
+      await reload();
+    });
   return (
     <div className="space-y-4">
-      <Section title="Usuários">
+      <Section
+        title="Convidar um amigo"
+        hint="Gera um link de uso único (vale 7 dias). O amigo escolhe o próprio usuário e senha; você não precisa saber a senha dele."
+      >
+        <form
+          className="flex flex-col gap-3 sm:flex-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run(async () => {
+              const made = await api.post<{ path: string; url: string }>("/admin/invites", { note });
+              setLink(made.url || `${window.location.origin}${made.path}`);
+              setNote("");
+              await invites.reload();
+            });
+          }}
+        >
+          <input className="field flex-1" placeholder="Nome do amigo (opcional)" maxLength={80} value={note} onChange={(e) => setNote(e.target.value)} />
+          <button className="btn-primary" disabled={busy}>Gerar link</button>
+        </form>
+        {link && (
+          <div className="mt-3 rounded-xl bg-surface-2 p-3 text-sm">
+            <p className="mb-1 text-muted">Copie agora: este link não aparece de novo.</p>
+            <input className="field" readOnly value={link} onFocus={(e) => e.currentTarget.select()} />
+          </div>
+        )}
+        {invites.data && invites.data.length > 0 && (
+          <ul className="mt-3 divide-y divide-line text-sm">
+            {invites.data.map((i) => (
+              <li key={i.id} className="flex items-center justify-between gap-2 py-1.5">
+                <span>
+                  {i.note || "Convite"} <span className="chip">{{ open: "aberto", used: "usado", expired: "expirado" }[i.state]}</span>
+                </span>
+                {i.state === "open" && (
+                  <button className="btn-ghost !min-h-8 !px-2" onClick={() => void run(async () => { await api.del(`/admin/invites/${i.id}`); await invites.reload(); })}>
+                    Cancelar
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+      <Section title="Usuários" hint="Amigos só veem os próprios monitorados e avisos. Fontes e integrações ficam com você.">
         <ul className="divide-y divide-line">
           {data.map((u) => (
-            <li key={u.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+            <li key={u.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
               <span>
-                <strong>{u.username}</strong> {u.is_admin && <span className="chip">admin</span>}
+                <strong>{u.username}</strong> {u.is_admin && <span className="chip">admin</span>}{" "}
+                {!u.active && <span className="chip">suspenso</span>}
+                <span className="ml-2 text-xs text-muted">{u.watches}/{u.max_watches} monitorados · intervalo mín. {u.min_interval_minutes} min</span>
               </span>
               {u.id !== me.id && (
-                <button
-                  className="btn-danger !min-h-9 !px-2.5"
-                  aria-label={`Excluir ${u.username}`}
-                  onClick={() => {
-                    if (confirm(`Excluir ${u.username} e tudo o que é dele?`))
-                      void run(async () => { await api.del(`/admin/users/${u.id}`); await reload(); });
-                  }}
-                >
-                  <Trash2 className="size-4" />
-                </button>
+                <span className="flex items-center gap-2">
+                  {!u.is_admin && (
+                    <>
+                      <label className="text-xs text-muted">
+                        Limite
+                        <input className="field !min-h-8 !w-16 !py-0.5" type="number" min={1} max={500} defaultValue={u.max_watches}
+                          onBlur={(e) => Number(e.target.value) !== u.max_watches && void limits(u, { max_watches: Number(e.target.value) })} />
+                      </label>
+                      <label className="text-xs text-muted">
+                        Min (min)
+                        <input className="field !min-h-8 !w-16 !py-0.5" type="number" min={5} max={1440} defaultValue={u.min_interval_minutes}
+                          onBlur={(e) => Number(e.target.value) !== u.min_interval_minutes && void limits(u, { min_interval_minutes: Number(e.target.value) })} />
+                      </label>
+                    </>
+                  )}
+                  <button className="btn-ghost !min-h-9 !px-2.5" onClick={() => void limits(u, { active: !u.active })}>
+                    {u.active ? "Suspender" : "Reativar"}
+                  </button>
+                  <button
+                    className="btn-danger !min-h-9 !px-2.5"
+                    aria-label={`Excluir ${u.username}`}
+                    onClick={() => {
+                      if (confirm(`Excluir ${u.username} e tudo o que é dele?`))
+                        void run(async () => { await api.del(`/admin/users/${u.id}`); await reload(); });
+                    }}
+                  >
+                    <Trash2 className="size-4" />
+                  </button>
+                </span>
               )}
             </li>
           ))}
         </ul>
       </Section>
-      <Section title="Novo usuário">
-        <form
-          className="grid grid-cols-1 gap-3 sm:grid-cols-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void run(async () => {
-              await api.post("/admin/users", form);
-              setForm({ username: "", password: "", is_admin: false });
-              await reload();
-            }, "Usuário criado");
-          }}
-        >
-          <Field label="Usuário">
-            <input className="field" required minLength={3} autoCapitalize="none" autoComplete="off" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
-          </Field>
-          <Field label="Senha (8+)">
-            <input className="field" required minLength={8} type="password" autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-          </Field>
-          <Toggle label="Administrador" checked={form.is_admin} onChange={(v) => setForm({ ...form, is_admin: v })} />
-          <button className="btn-primary sm:justify-self-end" disabled={busy}>
-            Criar
-          </button>
-        </form>
+    </div>
+  );
+}
+
+interface AgentInfo {
+  online: boolean;
+  last_seen: string | null;
+  tokens: { id: number; name: string; prefix: string; last_used_at: string | null }[];
+}
+
+function Collector() {
+  const { data, error, reload } = useData<AgentInfo>("/admin/agent", () => true);
+  const [fresh, setFresh] = useState("");
+  const { busy, run } = useAction();
+  if (!data) return error ? <ErrorBox message={error} /> : <Loading />;
+  const server = window.location.origin;
+  return (
+    <div className="space-y-4">
+      <Section
+        title="Coletor doméstico"
+        hint="Magazine Luiza, Casas Bahia, OLX, Pelando e outras lojas recusam servidores na nuvem. O coletor roda num computador com internet de casa, abre as páginas públicas com educação (intervalo por domínio e robots.txt) e envia só o resultado para cá. Não precisa de login nem chave de nenhuma loja."
+      >
+        <p className="text-sm">
+          <span className={`mr-2 inline-block size-2.5 rounded-full ${data.online ? "bg-emerald-500" : "bg-slate-400"}`} />
+          {data.online ? "Online" : "Offline"}
+          {data.last_seen && <span className="text-muted"> · visto {ago(data.last_seen)}</span>}
+        </p>
+        <ul className="mt-3 divide-y divide-line text-sm">
+          {data.tokens.map((t) => (
+            <li key={t.id} className="flex items-center justify-between py-1.5">
+              <span>{t.name} <span className="text-muted">({t.prefix}…)</span></span>
+              <button className="btn-danger !min-h-8 !px-2" aria-label="Revogar chave" onClick={() => void run(async () => { await api.del(`/admin/agent/tokens/${t.id}`); await reload(); })}>
+                <Trash2 className="size-4" />
+              </button>
+            </li>
+          ))}
+        </ul>
+        <button className="btn-primary mt-3" disabled={busy} onClick={() => void run(async () => { setFresh((await api.post<{ token: string }>("/admin/agent/tokens", {})).token); await reload(); })}>
+          Gerar chave do coletor
+        </button>
+        {fresh && (
+          <div className="mt-3 space-y-2 rounded-xl bg-surface-2 p-3 text-sm">
+            <p className="text-muted">Copie agora: a chave não aparece de novo. No computador de casa, com Python 3.12 e o repositório clonado:</p>
+            <pre className="overflow-x-auto whitespace-pre-wrap break-all text-xs">{`cd backend && pip install -r requirements.txt\nAGENT_SERVER_URL=${server} AGENT_TOKEN=${fresh} python -m app.agent`}</pre>
+          </div>
+        )}
       </Section>
     </div>
   );
@@ -728,6 +868,7 @@ export function Settings({ user, onUser }: { user: User; onUser: (u: User) => vo
           ["integracoes", "Integrações"],
           ["fontes", "Fontes"],
           ["usuarios", "Usuários"],
+          ["coletor", "Coletor"],
         ]
       : []),
     ["lojas", "Lojas"],
@@ -754,6 +895,7 @@ export function Settings({ user, onUser }: { user: User; onUser: (u: User) => vo
       {tab === "integracoes" && <Integrations />}
       {tab === "fontes" && <Sources />}
       {tab === "usuarios" && <Users me={user} />}
+      {tab === "coletor" && <Collector />}
       {tab === "lojas" && <Stores />}
     </>
   );

@@ -65,6 +65,30 @@ class UserIn(BaseModel):
     is_admin: bool = False
 
 
+class InviteAcceptIn(BaseModel):
+    username: str = Field(min_length=3, max_length=64, pattern=r"^[\w.@-]+$")
+    password: str = Field(min_length=8, max_length=200)
+    email: str = Field(default="", max_length=255)
+
+
+class InviteIn(BaseModel):
+    note: str = Field(default="", max_length=80)
+
+
+class UserLimitsIn(BaseModel):
+    active: bool = True
+    max_watches: int | None = Field(default=None, ge=1, le=500)
+    min_interval_minutes: int | None = Field(default=None, ge=5, le=1440)
+
+
+class RouteIn(BaseModel):
+    route: str = Field(pattern="^(|server|auto|agent)$")
+
+
+class AgentTokenIn(BaseModel):
+    name: str = Field(default="Coletor doméstico", max_length=80)
+
+
 class WatchIn(BaseModel):
     name: str = Field(default="", max_length=120)
     kind: str = Field(default="product", pattern="^(product|url)$")

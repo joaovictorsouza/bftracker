@@ -26,6 +26,8 @@ from ..core.text import slug
 from ..db import get_db
 from ..models import (
     ApiToken,
+    Invite,
+    Heartbeat,
     Interest,
     Notification,
     PushSubscription,
@@ -33,14 +35,27 @@ from ..models import (
     SourceStatus,
     User,
     Watch,
+    utcnow,
 )
 from ..notify.whatsapp import PROVIDERS
-from ..schemas import CustomSourceIn, SettingsIn, ToggleIn, UserIn
-from ..security import admin_user, hash_password
+from ..schemas import (
+    AgentTokenIn,
+    CustomSourceIn,
+    InviteIn,
+    RouteIn,
+    SettingsIn,
+    ToggleIn,
+    UserIn,
+    UserLimitsIn,
+)
+from ..core import remote
+from ..security import admin_user, generate_api_token, hash_password
 from ..sources import imap_alerts, mlauth, websearch, x_twitter
 from ..sources.base import NotConfigured, SourceError, assert_public_url
 from ..sources.registry import feed_sources, store_sources
 from .auth import user_dict
+from .invites import expiry, new_invite_token
+from .watches import max_watches_of, min_interval_of
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(admin_user)])
 
@@ -100,15 +115,17 @@ def write_settings(data: SettingsIn, db: Session = Depends(get_db)):
 
 @router.get("/sources")
 def list_sources(db: Session = Depends(get_db)):
-    catalog = [(s.key, s.name, "store", s.covers, 0) for s in store_sources(db)]
-    catalog += [(s.key, s.name, "feed", "", s.interval_seconds) for s in feed_sources(db)]
+    catalog = [(s.key, s.name, "store", s.covers, 0, s) for s in store_sources(db)]
+    catalog += [(s.key, s.name, "feed", "", s.interval_seconds, s) for s in feed_sources(db)]
     out = []
-    for key, name, kind, covers, interval in catalog:
+    for key, name, kind, covers, interval, source in catalog:
         status = db.get(SourceStatus, key)
         out.append(
             {
                 "key": key, "name": name, "kind": kind, "covers": covers,
                 "interval_seconds": interval,
+                "route": status.route if status else "",
+                "default_route": source.default_route,
                 "enabled": status.enabled if status else True,
                 "state": status.state if status else "unknown",
                 "message": status.message if status else "",
@@ -134,6 +151,16 @@ def _find(db: Session, key: str):
         if source.key == key:
             return source.name, "feed"
     raise HTTPException(404, "Fonte não encontrada")
+
+
+@router.put("/sources/{key:path}/route")
+def set_route(key: str, data: RouteIn, db: Session = Depends(get_db)):
+    name, kind = _find(db, key)
+    status = get_status(db, key, name, kind)
+    status.route = data.route
+    status.blocked_until, status.failures = None, 0
+    db.commit()
+    return {"ok": True}
 
 
 @router.put("/sources/{key:path}/enabled")
@@ -205,10 +232,108 @@ def remove_source(kind: str, key: str, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
+def _user_row(db: Session, user: User) -> dict:
+    count = len(db.scalars(select(Watch.id).where(Watch.user_id == user.id)).all())
+    return user_dict(user) | {
+        "callmebot_key": "", "active": user.active, "watches": count,
+        "max_watches": max_watches_of(user), "min_interval_minutes": min_interval_of(user),
+        "custom_limits": bool(user.max_watches or user.min_interval_minutes),
+    }
+
+
 @router.get("/users")
 def list_users(db: Session = Depends(get_db)):
-    return [user_dict(u) | {"callmebot_key": ""} for u in db.scalars(
-        select(User).order_by(User.id))]
+    return [_user_row(db, u) for u in db.scalars(select(User).order_by(User.id))]
+
+
+@router.put("/users/{user_id}/limits")
+def set_limits(
+    user_id: int, data: UserLimitsIn, me: User = Depends(admin_user),
+    db: Session = Depends(get_db),
+):
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(404, "Usuário não encontrado")
+    if user.id == me.id and not data.active:
+        raise HTTPException(400, "Você não pode suspender a própria conta")
+    user.active = data.active
+    user.max_watches, user.min_interval_minutes = data.max_watches, data.min_interval_minutes
+    if not data.active:
+        user.token_version += 1  # derruba as sessões abertas
+    db.commit()
+    return _user_row(db, user)
+
+
+@router.get("/invites")
+def list_invites(db: Session = Depends(get_db)):
+    rows = db.scalars(select(Invite).order_by(Invite.id.desc()).limit(50)).all()
+    now = utcnow()
+    return [
+        {
+            "id": i.id, "note": i.note, "created_at": i.created_at, "expires_at": i.expires_at,
+            "used_at": i.used_at,
+            "state": "used" if i.used_at else "expired" if i.expires_at < now else "open",
+        }
+        for i in rows
+    ]
+
+
+@router.post("/invites", status_code=201)
+def create_invite(data: InviteIn, me: User = Depends(admin_user), db: Session = Depends(get_db)):
+    raw, digest = new_invite_token()
+    invite = Invite(token_hash=digest, note=data.note.strip(), created_by=me.id,
+                    expires_at=expiry())
+    db.add(invite)
+    db.commit()
+    base = (get_value(db, "public_url") or "").rstrip("/")
+    return {"id": invite.id, "token": raw, "path": f"/convite/{raw}",
+            "url": f"{base}/convite/{raw}" if base else "", "expires_at": invite.expires_at}
+
+
+@router.delete("/invites/{invite_id}")
+def revoke_invite(invite_id: int, db: Session = Depends(get_db)):
+    invite = db.get(Invite, invite_id)
+    if invite is not None:
+        db.delete(invite)
+        db.commit()
+    return {"ok": True}
+
+
+@router.get("/agent")
+def agent_status(db: Session = Depends(get_db)):
+    beat = db.get(Heartbeat, "agent")
+    tokens = db.scalars(
+        select(ApiToken).where(ApiToken.scope == "agent").order_by(ApiToken.id.desc())
+    ).all()
+    return {
+        "online": remote.agent_online(db),
+        "last_seen": beat.at if beat else None,
+        "tokens": [
+            {"id": t.id, "name": t.name, "prefix": t.prefix, "last_used_at": t.last_used_at,
+             "created_at": t.created_at}
+            for t in tokens
+        ],
+    }
+
+
+@router.post("/agent/tokens", status_code=201)
+def create_agent_token(
+    data: AgentTokenIn, me: User = Depends(admin_user), db: Session = Depends(get_db)
+):
+    raw, prefix, digest = generate_api_token()
+    db.add(ApiToken(user_id=me.id, name=data.name.strip() or "Coletor doméstico",
+                    prefix=prefix, token_hash=digest, scope="agent"))
+    db.commit()
+    return {"token": raw}
+
+
+@router.delete("/agent/tokens/{token_id}")
+def revoke_agent_token(token_id: int, db: Session = Depends(get_db)):
+    row = db.get(ApiToken, token_id)
+    if row is not None and row.scope == "agent":
+        db.delete(row)
+        db.commit()
+    return {"ok": True}
 
 
 @router.post("/users", status_code=201)
