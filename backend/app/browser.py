@@ -89,9 +89,14 @@ class BrowserFetcher(Fetcher):
             await self._pw.stop()
         await super().close()
 
-    async def _resolved(self) -> bool:
-        """A pessoa já resolveu a verificação que deixamos aberta na janela?"""
+    async def _resolved(self, host: str) -> bool:
+        """A pessoa já resolveu a verificação que deixamos aberta na janela?
+
+        Só vale se a janela ainda está nesta loja: se já foi para outra página, não há como
+        saber e a pausa segue até o fim."""
         try:
+            if urlparse(self._page.url).hostname != host:
+                return False
             html = await self._page.content()
             return not looks_blocked(self._page.url, 200, html)
         except Exception:  # noqa: BLE001
@@ -105,7 +110,7 @@ class BrowserFetcher(Fetcher):
             await self._ensure()
             until = self._paused.get(host, 0)
             if until > time.monotonic():
-                if await self._resolved():
+                if await self._resolved(host):
                     log.info("Verificação de %s resolvida; voltando a consultar", host)
                     self._paused.pop(host, None)
                 else:
