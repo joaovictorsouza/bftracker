@@ -29,6 +29,14 @@ def default_profile_dir() -> Path:
     return Path(os.environ.get("AGENT_PROFILE_DIR") or Path(base) / "BFTrackerAgent" / "chrome-profile")
 
 
+def has_challenge(url: str, html: str) -> bool:
+    """Há uma verificação na tela que a pessoa pode resolver (e não só um 403 seco)?"""
+    if any(part in url.lower() for part in BLOCK_URL_PARTS):
+        return True
+    sample = html[:60_000].lower() if len(html) < 120_000 else ""
+    return any(marker in sample for marker in _BLOCK_MARKERS)
+
+
 def looks_blocked(url: str, status: int | None, html: str) -> bool:
     if status in (401, 403, 429):
         return True
@@ -101,10 +109,7 @@ class BrowserFetcher(Fetcher):
                     log.info("Verificação de %s resolvida; voltando a consultar", host)
                     self._paused.pop(host, None)
                 else:
-                    raise Blocked(
-                        f"{host} pediu verificação: resolva na janela do coletor "
-                        "(a consulta volta sozinha)"
-                    )
+                    raise Blocked(f"{host} em pausa por bloqueio; nova tentativa em breve")
             await self._wait_turn(host)
             try:
                 response = await self._page.goto(url, wait_until="domcontentloaded", timeout=45_000)
@@ -118,10 +123,15 @@ class BrowserFetcher(Fetcher):
             status = response.status if response else None
             if looks_blocked(self._page.url, status, html):
                 self._paused[host] = time.monotonic() + PAUSE_SECONDS
-                await self._page.bring_to_front()  # a janela fica na verificação, para você
+                if has_challenge(self._page.url, html):
+                    await self._page.bring_to_front()  # a janela fica na verificação, para você
+                    raise Blocked(
+                        f"{host} pediu verificação: resolva na janela do coletor "
+                        "(a consulta volta sozinha)"
+                    )
                 raise Blocked(
-                    f"{host} pediu verificação: resolva na janela do coletor "
-                    "(a consulta volta sozinha)"
+                    f"{host} recusou o acesso (HTTP {status}) sem verificação para resolver; "
+                    "nova tentativa em 30 minutos"
                 )
             if status and status >= 400:
                 raise SourceError(f"{host} respondeu HTTP {status}")
