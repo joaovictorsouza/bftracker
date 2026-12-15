@@ -318,3 +318,45 @@ def test_browser_block_detection_and_routing():
             await agent.fetcher.close()
 
     asyncio.run(main())
+
+
+PICHAU = """<a data-cy="list-product" href="/console-ps5-slim"><div class="mui-1-product_item">
+<img class="mui-rfxowm-media" src="https://media.pichau.com.br/a.jpg">
+<h2 class="mui-7-product_info_title-x">Console PlayStation 5 Slim</h2>
+<span class="mui-3-strikeThrough">R$&nbsp;4.999,00</span>
+<div class="mui-12-price_vista">R$&nbsp;3.999,90</div>
+<p class="mui-1-price_parcelado_text">Em até 10x de<span class="mui-e-price_parcelado_inline"> R$&nbsp;439,99</span></p>
+</div></a>
+<a data-cy="list-product" href="/esgotado"><h2 class="x-product_info_title">PS5 Pro</h2>
+<p class="x-out_of_stock">Esgotado</p></a>"""
+
+TERABYTE = """<div class="product-item" data-tss-product="1" data-tss-price="3899.99" data-tss-estoque="1">
+<a href="/produto/1/ps5" class="product-item__image"><img src="https://img/x.jpg"></a>
+<a class="product-item__name" href="/produto/1/ps5"><h2>Console PS5 Slim 1TB</h2></a>
+<div class="product-item__old-price"><del>De: <span>R$ 4.500,00</span></del></div>
+<div class="product-item__new-price"><span>R$ 3.899,99</span></div>
+<div class="product-item__juros"><span>12x</span><small> de </small><span>R$ 391,00</span></div></div>
+<div class="product-item" data-tss-product="2" data-tss-price="100" data-tss-estoque="0">
+<a class="product-item__name" href="/produto/2/x"><h2>Esgotado</h2></a></div>"""
+
+FASTSHOP = """<article data-fs-product-card="true"><img data-fs-product-card-image="true" src="https://i/x.jpg">
+<h2 data-fs-product-card-title="true"><a title="Cafeteira Nespresso" href="/cafeteira_prd/p"><p>x</p></a></h2>
+<span data-fs-price-variant="selling"><span data-testid="price-value">R$&nbsp;419,00</span></span>
+<span data-fs-price-variant="listing"><span data-testid="price-value">R$&nbsp;624,41</span></span></article>"""
+
+
+def test_store_readers_for_pichau_terabyte_fastshop():
+    from app.sources.pagesearch import page_stores
+
+    stores = {s.store_key: s for s in page_stores()}
+    params = SearchParams(query="x")
+    pichau = stores["pichau"].parse(PICHAU, params, "https://www.pichau.com.br/search?q=ps5")
+    assert [(o.price, o.original_price, o.installments) for o in pichau] == [
+        (3999.9, 4999.0, 10)]
+    assert pichau[0].url == "https://www.pichau.com.br/console-ps5-slim"
+    terabyte = stores["terabyte"].parse(TERABYTE, params, "https://www.terabyteshop.com.br/busca")
+    assert [(o.price, o.installments, o.installment_value) for o in terabyte] == [
+        (3899.99, 12, 391.0)]  # o item esgotado não entra
+    fast = stores["fastshop"].parse(FASTSHOP, params, "https://site.fastshop.com.br/s?q=x")
+    assert fast[0].price == 419.0 and fast[0].original_price == 624.41
+    assert fast[0].url == "https://site.fastshop.com.br/cafeteira_prd/p"
