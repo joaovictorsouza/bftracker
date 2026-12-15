@@ -13,6 +13,7 @@ from ..core import stores
 from ..core.text import short_hash, slug
 from .base import Fetcher, FoundOffer, SearchParams, SourceError, StoreSource
 from .htmlutil import structured_products
+from .storereaders import READERS
 
 # chave -> (nome, modelo de URL de busca, condição). {q}=codificado, {slug}=com hífens
 PAGE_STORES: dict[str, tuple[str, str, str]] = {
@@ -21,6 +22,7 @@ PAGE_STORES: dict[str, tuple[str, str, str]] = {
     "casasbahia": ("Casas Bahia", "https://www.casasbahia.com.br/{slug}/b", "new"),
     "pichau": ("Pichau", "https://www.pichau.com.br/search?q={qp}", "new"),
     "terabyte": ("Terabyte", "https://www.terabyteshop.com.br/busca?str={qp}", "new"),
+    "fastshop": ("Fast Shop", "https://site.fastshop.com.br/s?q={qp}", "new"),
 }
 
 
@@ -46,7 +48,8 @@ class PageSearch(StoreSource):
         return self.parse(page, params, self.url(params.query))
 
     def parse(self, page: str, params: SearchParams, base_url: str) -> list[FoundOffer]:
-        records = structured_products(page, base_url)
+        reader = READERS.get(self.store_key)
+        records = (reader(page, base_url) if reader else []) or structured_products(page, base_url)
         if not records:
             raise SourceError(
                 f"{self.store_name}: a página não trouxe dados estruturados de produtos"
@@ -68,6 +71,9 @@ class PageSearch(StoreSource):
                     title=record["name"],
                     url=url,
                     price=record["price"],
+                    original_price=record.get("original"),
+                    installments=record.get("installments"),
+                    installment_value=record.get("installment_value"),
                     image=record["image"],
                     seller=record["seller"],
                     marketplace="mercadolivre" in host,
