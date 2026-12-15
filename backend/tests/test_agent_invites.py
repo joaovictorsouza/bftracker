@@ -292,3 +292,29 @@ def test_fetcher_respects_robots_and_uses_etag():
     assert first == second == "<html>ok</html>"
     assert ("/produto", '"v1"') in calls  # segunda leitura foi condicional
     assert sum(1 for path, _ in calls if path == "/robots.txt") == 1  # robots.txt em cache
+
+
+def test_browser_block_detection_and_routing():
+    from app.agent import Agent
+    from app.browser import looks_blocked
+    from app.sources.olx import Olx
+    from app.sources.kabum import Kabum
+
+    assert looks_blocked("https://x/y", 403, "")
+    assert looks_blocked("https://www.mercadolivre.com.br/gz/account-verification?go=x", 200, "")
+    assert looks_blocked("https://x/y", 200, "<title>Just a moment...</title>")
+    assert not looks_blocked("https://x/y", 200, "<html>produtos</html>")
+
+    async def main():
+        marker = object()
+        agent = Agent("https://example.org", "bft_x", fetcher=Fetcher(min_delay=0),
+                      browser=marker)  # type: ignore[arg-type]
+        try:
+            assert agent.fetcher_for(Olx()) is marker  # loja que recusa robôs: navegador
+            assert agent.fetcher_for(Kabum()) is agent.fetcher  # API pública: HTTP simples
+        finally:
+            agent.browser = None
+            await agent.client.aclose()
+            await agent.fetcher.close()
+
+    asyncio.run(main())

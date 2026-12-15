@@ -59,6 +59,7 @@ class PelandoDeals(FeedSource):
 
     interval_seconds = 105
     default_route = "agent"
+    needs_browser = True
 
     def __init__(self, key: str, name: str, path: str):
         self.key = f"pelando:{key}"
@@ -125,6 +126,7 @@ class PelandoCoupons(FeedSource):
 
     interval_seconds = 180
     default_route = "agent"
+    needs_browser = True
 
     def __init__(self, store_key: str, name: str, path: str):
         self.store_key = store_key

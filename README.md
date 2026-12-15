@@ -132,12 +132,20 @@ contorna CAPTCHA) e devolve o resultado. Ele só faz conexões de saída, não g
 não exige chave de plataforma nenhuma.
 
 1. **Configurações → Coletor → Gerar chave do coletor.**
-2. No computador de casa (Python 3.12):
+2. No computador de casa (Python 3.12 e Google Chrome instalados):
 
    ```bash
-   cd backend && pip install -r requirements.txt
+   cd backend && pip install -r requirements-agent.txt
    AGENT_SERVER_URL=https://ofertas.seudominio.com AGENT_TOKEN=bft_... python -m app.agent
    ```
+
+   `AGENT_TOKEN_FILE=caminho` lê a chave de um arquivo. As lojas que recusam robôs
+   (Mercado Livre, Magalu, Casas Bahia, OLX, Pelando...) abrem no **Chrome instalado, numa janela
+   visível e com perfil próprio**, no mesmo ritmo e com as mesmas buscas que você faria à mão
+   (mínimo de 8 s entre páginas do mesmo site). Não há plugin de disfarce, resolução de CAPTCHA
+   nem troca de IP: se uma loja pedir verificação, o coletor para de consultar aquela loja, deixa
+   a janela na verificação e **você resolve na própria janela**; a consulta volta sozinha.
+   `AGENT_BROWSER=0` usa só HTTP simples.
 
 3. Em **Configurações → Fontes**, cada fonte tem a opção *Onde coletar*: `Servidor`, `Servidor, e
    coletor se bloquear` (padrão da maioria) ou `Coletor doméstico` (padrão das lojas que bloqueiam

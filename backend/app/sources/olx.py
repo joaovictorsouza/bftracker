@@ -21,6 +21,7 @@ class Olx(StoreSource):
     covers = "OLX (usados na sua região)"
     used_only = True
     default_route = "agent"
+    needs_browser = True
     pages = 2
 
     def urls(self, params: SearchParams) -> list[str]:

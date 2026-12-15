@@ -21,12 +21,12 @@ PAGE_STORES: dict[str, tuple[str, str, str]] = {
     "casasbahia": ("Casas Bahia", "https://www.casasbahia.com.br/{slug}/b", "new"),
     "pichau": ("Pichau", "https://www.pichau.com.br/search?q={qp}", "new"),
     "terabyte": ("Terabyte", "https://www.terabyteshop.com.br/busca?str={qp}", "new"),
-    "fastshop": ("Fast Shop", "https://www.fastshop.com.br/web/s/{q}", "new"),
 }
 
 
 class PageSearch(StoreSource):
     default_route = "agent"
+    needs_browser = True
 
     def __init__(self, key: str, name: str, template: str, condition: str = "new"):
         self.key = f"page:{key}"
